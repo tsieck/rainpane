@@ -9,6 +9,7 @@ import {
   type RainImpactState,
 } from './droplets';
 import { getWetPathMemory } from './wetPaths';
+import { buildWaterInstances, isWaterSurfaceDroplet, type WaterInstanceOptions } from './waterSurface';
 import { carveEdgeRunoff, drawEdgeRunoff, syncEdgeRunoff, updateEdgeRunoff } from './edgeRunoff';
 import { withInactiveClip } from './masks';
 import type {
@@ -128,7 +129,7 @@ export class WetGlassEngine {
     height: number,
     protectedMask: Rect | null,
     settings: WeatherSettings,
-    options: { nativeDropletHeadsActive?: boolean } = {},
+    options: { nativeDropletHeadsActive?: boolean; waterSurfaceActive?: boolean } = {},
   ) {
     if (!this.wetEnabled) {
       if (this.detailCanvasHasContent) {
@@ -148,12 +149,27 @@ export class WetGlassEngine {
       drawEdgeRunoff(ctx, this.edgeDrops, protectedMask, settings);
       const canvasDroplets = options.nativeDropletHeadsActive
         ? this.droplets.filter((droplet) => !isPhotorealRefractionCandidate(droplet))
-        : this.droplets;
+        : options.waterSurfaceActive
+          ? this.droplets.filter((droplet) => !isWaterSurfaceDroplet(droplet))
+          : this.droplets;
       // Tiny or near-transparent beads that cannot survive the native pass
       // remain a Canvas fallback; candidates rendered by Metal are not drawn
       // twice, which removes the muddy doubled rim.
       drawDroplets(ctx, canvasDroplets, settings);
     });
+  }
+
+  private waterInstances: Float32Array | undefined;
+
+  /** Packed geometry for the WebGL water surface; micro beads stay on Canvas. */
+  getWaterSurfaceInstances(settings: WeatherSettings, options: Omit<WaterInstanceOptions, 'modeAlpha'> = {}) {
+    if (!this.wetEnabled) {
+      return { data: this.waterInstances ?? new Float32Array(0), count: 0 };
+    }
+    const modeAlpha = settings.mode === 'night-drive' ? 1.08 : settings.mode === 'storm-lock-in' ? 1.04 : settings.mode === 'greyglass' ? 0.92 : settings.mode === 'winterglass' ? 0.82 : 1;
+    const packed = buildWaterInstances(this.droplets, { ...options, modeAlpha }, this.waterInstances);
+    this.waterInstances = packed.data;
+    return packed;
   }
 
   getPhotorealRefractionFrame(

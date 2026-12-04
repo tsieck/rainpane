@@ -13,6 +13,7 @@ import { FrameCadence } from './frameCadence';
 import { coversViewport } from './masks';
 import { FocusTransition } from './focusTransition';
 import { SceneTransition } from './sceneTransition';
+import { WaterSurfaceRenderer } from './waterSurfaceGL';
 
 interface RainCanvasProps {
   activeMask: Rect | null;
@@ -35,6 +36,17 @@ export function shouldRenderCanvasDropletHeads(
   );
 }
 
+/**
+ * The WebGL water surface draws drop heads whenever WebGL2 is available. One
+ * instanced splat plus one shading pass at the detail resolution is cheaper
+ * than hundreds of Canvas sprite draws, so it also runs in Low Power mode.
+ * The Canvas sprites remain the fallback, and the native Metal helper owns
+ * heads while Photoreal Refraction is live.
+ */
+export function shouldUseWaterSurface(settings: WeatherSettings, nativeDropletHeadsActive: boolean) {
+  return !nativeDropletHeadsActive && settings.dropletsEnabled;
+}
+
 export function RainCanvas({
   activeMask,
   focusKey,
@@ -46,6 +58,7 @@ export function RainCanvas({
   const atmosphereCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const glassCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const detailCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const waterCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [engine] = useState(() => new WeatherEngine());
   const [wetGlassEngine] = useState(() => new WetGlassEngine());
   const invalidateRef = useRef<(() => void) | null>(null);
@@ -81,9 +94,12 @@ export function RainCanvas({
     const atmosphereCanvas = atmosphereCanvasRef.current;
     const glassCanvas = glassCanvasRef.current;
     const detailCanvas = detailCanvasRef.current;
+    const waterCanvas = waterCanvasRef.current;
     if (!atmosphereCanvas || !glassCanvas || !detailCanvas) {
       return;
     }
+    let waterSurface = waterCanvas ? WaterSurfaceRenderer.create(waterCanvas) : null;
+    let waterDpr = 1;
 
     const atmosphereCtx = atmosphereCanvas.getContext('2d', { alpha: true });
     const glassCtx = glassCanvas.getContext('2d', { alpha: true });
@@ -147,6 +163,10 @@ export function RainCanvas({
       resizeCanvas(atmosphereCanvas, atmosphereCtx, width, height, atmosphereDpr);
       resizeCanvas(glassCanvas, glassCtx, width, height, glassDpr);
       resizeCanvas(detailCanvas, detailCtx, width, height, detailDpr);
+      // Water heads are the sharpest element, so the surface uses the detail
+      // canvas's resolution budget.
+      waterDpr = detailDpr;
+      waterSurface?.resize(width, height, waterDpr);
       resolutionDirty = false;
       lastDeviceScale = window.devicePixelRatio || 1;
     };
@@ -190,6 +210,7 @@ export function RainCanvas({
           ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
           ctx.restore();
         }
+        waterSurface?.clear();
         if (surface === 'overlay' && currentSettings.photorealRefractionEnabled) {
           window.rainpane?.submitPhotorealRefractionFrame?.({
             viewport: { width: currentSize.width, height: currentSize.height },
@@ -255,19 +276,31 @@ export function RainCanvas({
         );
         focusTransition.apply(glassCtx, width, height, now);
       }
+      const nativeDropletHeadsActive = !shouldRenderCanvasDropletHeads(
+        surface,
+        currentSettings.photorealRefractionEnabled,
+        refractionStatusRef.current,
+      );
+      if (waterSurface?.isLost) {
+        waterSurface = null;
+      }
+      let waterSurfaceActive = false;
+      if (waterSurface && shouldUseWaterSurface(currentSettings, nativeDropletHeadsActive)) {
+        const instances = wetGlassEngine.getWaterSurfaceInstances(currentSettings, focusReturning
+          ? { opacityAt: (x, y) => focusTransition.opacityAt(x, y, now) }
+          : {});
+        waterSurfaceActive = waterSurface.render(instances.data, instances.count, width, height, protectedMask);
+      }
+      if (!waterSurfaceActive) {
+        waterSurface?.clear();
+      }
       wetGlassEngine.renderDropletDetails(
         detailCtx,
         width,
         height,
         protectedMask,
         currentSettings,
-        {
-          nativeDropletHeadsActive: !shouldRenderCanvasDropletHeads(
-            surface,
-            currentSettings.photorealRefractionEnabled,
-            refractionStatusRef.current,
-          ),
-        },
+        { nativeDropletHeadsActive, waterSurfaceActive },
       );
       focusTransition.apply(detailCtx, width, height, now);
       if (
@@ -329,6 +362,7 @@ export function RainCanvas({
       <canvas ref={atmosphereCanvasRef} className="rain-canvas rain-canvas--atmosphere" aria-hidden="true" />
       <canvas ref={glassCanvasRef} className="rain-canvas rain-canvas--glass" aria-hidden="true" />
       <canvas ref={detailCanvasRef} className="rain-canvas rain-canvas--detail" aria-hidden="true" />
+      <canvas ref={waterCanvasRef} className="rain-canvas rain-canvas--water" style={{ zIndex: 63 }} aria-hidden="true" />
     </>
   );
 }
