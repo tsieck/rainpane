@@ -9,12 +9,178 @@ const ICONSET_DIR = join(BUILD_DIR, 'icon.iconset');
 
 const rgba = (r, g, b, a = 255) => ({ r, g, b, a });
 
+// Palette drawn from the app UI (src/styles/globals.css).
 const COLORS = {
-  transparent: rgba(0, 0, 0, 0),
-  black: rgba(12, 13, 13, 255),
-  white: rgba(246, 248, 246, 255),
-  softWhite: rgba(246, 248, 246, 225),
+  fogTop: rgba(196, 214, 203),
+  fogBottom: rgba(104, 132, 124),
+  fogLight: rgba(238, 244, 236),
+  paneTop: rgba(12, 24, 27),
+  paneBottom: rgba(28, 46, 46),
+  warmLight: rgba(232, 196, 138),
+  coolLight: rgba(159, 198, 193),
+  seeThrough: rgba(16, 30, 32),
+  dropLight: rgba(206, 228, 216),
+  highlight: rgba(252, 253, 248),
 };
+
+// The mark: misted glass with one clear focus pane wiped into it. Beads of
+// condensation are clear little windows into the dark, and a single runner has
+// cut a clear channel down through the mist.
+const FOCUS_PANE = { x: 236, y: 268, width: 552, height: 392, radius: 92 };
+const DROPS = [
+  { x: 196, y: 206, r: 34 },
+  { x: 268, y: 172, r: 15 },
+  { x: 404, y: 196, r: 11 },
+  { x: 560, y: 176, r: 22 },
+  { x: 812, y: 214, r: 27 },
+  { x: 846, y: 300, r: 12 },
+  { x: 168, y: 470, r: 19 },
+  { x: 862, y: 520, r: 23 },
+  { x: 186, y: 752, r: 28 },
+  { x: 300, y: 846, r: 14 },
+  { x: 650, y: 790, r: 17 },
+  { x: 818, y: 818, r: 38 },
+];
+const RUNNER = { x: 452, bottom: 846, r: 30 };
+const BOKEH = [
+  { x: 640, y: 420, r: 92, color: 'warmLight', alpha: 0.34 },
+  { x: 380, y: 520, r: 70, color: 'coolLight', alpha: 0.22 },
+  { x: 700, y: 560, r: 44, color: 'warmLight', alpha: 0.2 },
+];
+
+function mix(a, b, t) {
+  return {
+    r: a.r + (b.r - a.r) * t,
+    g: a.g + (b.g - a.g) * t,
+    b: a.b + (b.b - a.b) * t,
+    a: a.a + (b.a - a.a) * t,
+  };
+}
+
+function hashNoise(x, y) {
+  const n = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
+  return n - Math.floor(n);
+}
+
+function valueNoise(x, y) {
+  const xi = Math.floor(x);
+  const yi = Math.floor(y);
+  const xf = x - xi;
+  const yf = y - yi;
+  const u = xf * xf * (3 - 2 * xf);
+  const v = yf * yf * (3 - 2 * yf);
+  const a = hashNoise(xi, yi);
+  const b = hashNoise(xi + 1, yi);
+  const c = hashNoise(xi, yi + 1);
+  const d = hashNoise(xi + 1, yi + 1);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+
+function drawDrop(buffer, index, px, py, drop, feather) {
+  const d = distCircle(px, py, drop.x, drop.y, drop.r);
+  if (d > feather * 2) {
+    return;
+  }
+
+  // A bead clears the mist, so it reads as a small lens onto the darker scene
+  // behind: darkest just under its top edge, with light pooling at the bottom.
+  const inside = shapeAlpha(d, feather);
+  const vertical = clamp((py - (drop.y - drop.r)) / (drop.r * 2), 0, 1);
+  overPixel(buffer, index, COLORS.seeThrough, inside * (0.62 - vertical * 0.3));
+  const crescent = distCircle(px, py, drop.x, drop.y - drop.r * 0.22, drop.r * 0.96);
+  const lowerRing = inside * (1 - shapeAlpha(crescent, feather + drop.r * 0.16));
+  overPixel(buffer, index, COLORS.highlight, lowerRing * smoothstep(0.5, 1, vertical) * 0.7);
+  const glint = distEllipse(px, py, drop.x - drop.r * 0.32, drop.y - drop.r * 0.4, drop.r * 0.24, drop.r * 0.16);
+  overPixel(buffer, index, COLORS.highlight, shapeAlpha(glint, feather) * 0.92);
+}
+
+function distTaper(px, py, x1, y1, r1, x2, y2, r2) {
+  const vx = x2 - x1;
+  const vy = y2 - y1;
+  const c = clamp(((px - x1) * vx + (py - y1) * vy) / (vx * vx + vy * vy), 0, 1);
+  return Math.hypot(px - (x1 + vx * c), py - (y1 + vy * c)) - (r1 + (r2 - r1) * c);
+}
+
+// Fine condensation: many tiny beads, placed by a fixed hash so builds are stable.
+const MICRO_DROPS = [];
+for (let i = 0; MICRO_DROPS.length < 90 && i < 2000; i += 1) {
+  const x = 130 + hashNoise(i, 1.7) * 764;
+  const y = 130 + hashNoise(i, 9.1) * 764;
+  const r = 3.5 + hashNoise(i, 4.3) ** 2 * 7;
+  const nearPane = distRoundedRect(x, y, FOCUS_PANE.x, FOCUS_PANE.y, FOCUS_PANE.width, FOCUS_PANE.height, FOCUS_PANE.radius);
+  const nearDrop = DROPS.some((drop) => Math.hypot(x - drop.x, y - drop.y) < drop.r + r + 10);
+  if (nearPane > 14 && !nearDrop) {
+    MICRO_DROPS.push({ x, y, r });
+  }
+}
+
+function drawIcon(size) {
+  const buffer = new Uint8Array(size * size * 4);
+  const scale = 1024 / size;
+  const feather = Math.max(1.6, scale * 0.9);
+  const plate = { x: 100, y: 100, width: 824, height: 824, radius: 186 };
+  const pane = FOCUS_PANE;
+  const small = size < 48;
+
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const px = (x + 0.5) * scale;
+      const py = (y + 0.5) * scale;
+      const index = (y * size + x) * 4;
+
+      const plateDistance = distRoundedRect(px, py, plate.x, plate.y, plate.width, plate.height, plate.radius);
+      const plateAlpha = shapeAlpha(plateDistance, feather);
+      if (plateAlpha <= 0) {
+        continue;
+      }
+
+      // Misted glass, brighter toward the top, with fine mottling.
+      const t = clamp((py - plate.y) / plate.height, 0, 1);
+      let color = mix(COLORS.fogTop, COLORS.fogBottom, smoothstep(0, 1, t));
+      const glow = Math.exp(-(((px - 330) / 380) ** 2 + ((py - 220) / 300) ** 2));
+      color = mix(color, COLORS.fogLight, glow * 0.45);
+      const mottling = valueNoise(px / 22, py / 22) * 0.6 + valueNoise(px / 8, py / 8) * 0.4;
+      color = mix(color, COLORS.fogBottom, (mottling - 0.5) * 0.18);
+      overPixel(buffer, index, color, plateAlpha);
+
+      // The runner's clear channel through the mist.
+      const trail = distTaper(px, py, RUNNER.x - 8, pane.y + pane.height - 24, 9, RUNNER.x, RUNNER.bottom - RUNNER.r, RUNNER.r * 0.82);
+      overPixel(buffer, index, COLORS.seeThrough, shapeAlpha(trail, feather + 3) * 0.42 * plateAlpha);
+
+      // The clear focus pane, with a soft wiped edge and out-of-focus room light.
+      const paneDistance = distRoundedRect(px, py, pane.x, pane.y, pane.width, pane.height, pane.radius);
+      const paneAlpha = shapeAlpha(paneDistance, feather + (small ? 0 : 7));
+      if (paneAlpha > 0) {
+        const pt = clamp((py - pane.y) / pane.height, 0, 1);
+        let paneColor = mix(COLORS.paneTop, COLORS.paneBottom, pt);
+        for (const light of BOKEH) {
+          const falloff = Math.exp(-((Math.hypot(px - light.x, py - light.y) / light.r) ** 2));
+          paneColor = mix(paneColor, COLORS[light.color], falloff * light.alpha);
+        }
+        const sheen = Math.exp(-((((px - pane.x) * 0.6 - (py - pane.y) * 0.8 + 40) / 34) ** 2));
+        paneColor = mix(paneColor, COLORS.highlight, sheen * 0.09);
+        overPixel(buffer, index, paneColor, paneAlpha * plateAlpha);
+      }
+
+      if (!small) {
+        for (const drop of MICRO_DROPS) {
+          drawDrop(buffer, index, px, py, drop, feather);
+        }
+        for (const drop of DROPS) {
+          drawDrop(buffer, index, px, py, drop, feather);
+        }
+      }
+      drawDrop(buffer, index, px, py, { x: RUNNER.x, y: RUNNER.bottom - RUNNER.r, r: RUNNER.r }, feather);
+
+      // Glass rim highlight along the top edge.
+      const rim = Math.abs(plateDistance + 3) - 2.4;
+      const rimLight = 1 - smoothstep(plate.y, plate.y + plate.height * 0.7, py);
+      overPixel(buffer, index, COLORS.highlight, shapeAlpha(rim, feather) * 0.35 * rimLight);
+    }
+  }
+
+  return buffer;
+}
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
@@ -71,54 +237,6 @@ function overPixel(buffer, index, color, alpha) {
   buffer[index + 1] = Math.round((color.g * sourceAlpha + buffer[index + 1] * destAlpha * (1 - sourceAlpha)) / outAlpha);
   buffer[index + 2] = Math.round((color.b * sourceAlpha + buffer[index + 2] * destAlpha * (1 - sourceAlpha)) / outAlpha);
   buffer[index + 3] = Math.round(outAlpha * 255);
-}
-
-function drawIcon(size) {
-  const buffer = new Uint8Array(size * size * 4);
-  const scale = 1024 / size;
-
-  for (let y = 0; y < size; y += 1) {
-    for (let x = 0; x < size; x += 1) {
-      const px = (x + 0.5) * scale;
-      const py = (y + 0.5) * scale;
-      const index = (y * size + x) * 4;
-
-      const bg = distRoundedRect(px, py, 104, 104, 816, 816, 190);
-      overPixel(buffer, index, COLORS.black, shapeAlpha(bg, 3.5));
-
-      const cloud = Math.min(
-        distRoundedRect(px, py, 272, 392, 480, 160, 82),
-        distCircle(px, py, 378, 386, 93),
-        distCircle(px, py, 512, 330, 137),
-        distCircle(px, py, 650, 397, 96),
-      );
-      overPixel(buffer, index, COLORS.white, shapeAlpha(cloud, 2.8));
-
-      const underside = distRoundedRect(px, py, 306, 518, 406, 34, 17);
-      overPixel(buffer, index, COLORS.white, shapeAlpha(underside, 2));
-
-      const drops = [
-        distCapsule(px, py, 373, 635, 348, 760, 23),
-        distCapsule(px, py, 510, 626, 510, 782, 24),
-        distCapsule(px, py, 648, 635, 674, 760, 23),
-      ];
-
-      for (const drop of drops) {
-        overPixel(buffer, index, COLORS.softWhite, shapeAlpha(drop, 2.2));
-      }
-
-      const pinDrops = [
-        distEllipse(px, py, 296, 645, 14, 22),
-        distEllipse(px, py, 728, 645, 14, 22),
-      ];
-
-      for (const pinDrop of pinDrops) {
-        overPixel(buffer, index, COLORS.softWhite, shapeAlpha(pinDrop, 2));
-      }
-    }
-  }
-
-  return buffer;
 }
 
 const CRC_TABLE = new Uint32Array(256).map((_, n) => {
@@ -222,17 +340,38 @@ function writeIcns(file, entries) {
   writeFileSync(file, Buffer.concat([header, ...chunks]));
 }
 
+const svgDrops = DROPS.map(({ x, y, r }) => (
+  `  <circle cx="${x}" cy="${y}" r="${r}" fill="#101e20" fill-opacity=".5"/>\n` +
+  `  <ellipse cx="${(x - r * 0.32).toFixed(1)}" cy="${(y - r * 0.4).toFixed(1)}" rx="${(r * 0.24).toFixed(1)}" ry="${(r * 0.16).toFixed(1)}" fill="#fcfdf8" fill-opacity=".9"/>`
+)).join('\n');
+
+// Vector version of the mark, for docs and the web. The app UI uses the same
+// composition in src/components/BrandMark.tsx.
 const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
-  <rect x="104" y="104" width="816" height="816" rx="190" fill="#0c0d0d"/>
-  <path fill="#f6f8f6" d="M376 293a137 137 0 0 1 255 47 96 96 0 0 1 118 94c0 65-52 118-116 118H354c-76 0-138-62-138-138 0-72 55-132 126-138 10 0 22 3 34 17z"/>
-  <rect x="306" y="518" width="406" height="34" rx="17" fill="#f6f8f6"/>
-  <g fill="#f6f8f6" opacity=".9" stroke="#f6f8f6" stroke-width="46" stroke-linecap="round">
-    <path d="M373 635 348 760"/>
-    <path d="M510 626v156"/>
-    <path d="M648 635l26 125"/>
+  <defs>
+    <linearGradient id="fog" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#c4d6cb"/>
+      <stop offset="1" stop-color="#68847c"/>
+    </linearGradient>
+    <linearGradient id="pane" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0c181b"/>
+      <stop offset="1" stop-color="#1c2e2e"/>
+    </linearGradient>
+    <radialGradient id="lamp" cx="640" cy="420" r="150" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#e8c48a" stop-opacity=".42"/>
+      <stop offset="1" stop-color="#e8c48a" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="soft"><feGaussianBlur stdDeviation="5"/></filter>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#fog)"/>
+  <path d="M${RUNNER.x - 17} ${FOCUS_PANE.y + FOCUS_PANE.height - 24}h18l${8 + RUNNER.r * 0.82} ${RUNNER.bottom - RUNNER.r - FOCUS_PANE.y - FOCUS_PANE.height + 24}h-${RUNNER.r * 1.64}z" fill="#101e20" fill-opacity=".42"/>
+  <g filter="url(#soft)">
+    <rect x="${FOCUS_PANE.x}" y="${FOCUS_PANE.y}" width="${FOCUS_PANE.width}" height="${FOCUS_PANE.height}" rx="${FOCUS_PANE.radius}" fill="url(#pane)"/>
+    <rect x="${FOCUS_PANE.x}" y="${FOCUS_PANE.y}" width="${FOCUS_PANE.width}" height="${FOCUS_PANE.height}" rx="${FOCUS_PANE.radius}" fill="url(#lamp)"/>
   </g>
-  <ellipse cx="296" cy="645" rx="14" ry="22" fill="#f6f8f6" opacity=".88"/>
-  <ellipse cx="728" cy="645" rx="14" ry="22" fill="#f6f8f6" opacity=".88"/>
+${svgDrops}
+  <circle cx="${RUNNER.x}" cy="${RUNNER.bottom - RUNNER.r}" r="${RUNNER.r}" fill="#101e20" fill-opacity=".55"/>
+  <ellipse cx="${RUNNER.x - RUNNER.r * 0.32}" cy="${RUNNER.bottom - RUNNER.r * 1.4}" rx="${RUNNER.r * 0.24}" ry="${RUNNER.r * 0.16}" fill="#fcfdf8" fill-opacity=".9"/>
 </svg>
 `;
 
@@ -280,4 +419,47 @@ writeIcns(join(BUILD_DIR, 'icon.icns'), [
   { type: 'ic10', png: pngBySize.get(1024) },
 ]);
 
-console.log('Generated build/icon.svg, build/icon.png, build/icon.icns, and build/icon.ico');
+// Tray glyph: a pane outline with a single bead running from it. macOS uses it
+// as a template image (alpha only, tinted by the menu bar); Windows gets the
+// full-colour icon. Electron's nativeImage cannot decode SVG, so the PNGs are
+// embedded as base64 in electron/trayIcon.ts.
+function drawTrayGlyph(size) {
+  const buffer = new Uint8Array(size * size * 4);
+  const scale = 1024 / size;
+  const feather = Math.max(1.6, scale * 0.75);
+  const ink = rgba(0, 0, 0);
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const px = (x + 0.5) * scale;
+      const py = (y + 0.5) * scale;
+      const index = (y * size + x) * 4;
+      // Misted glass (half ink) with a clear focus pane cut into it.
+      const glass = distRoundedRect(px, py, 64, 64, 896, 680, 170);
+      const pane = distRoundedRect(px, py, 214, 200, 596, 400, 80);
+      const glassAlpha = shapeAlpha(glass, feather) * (1 - shapeAlpha(pane, feather));
+      overPixel(buffer, index, ink, glassAlpha * 0.62);
+      const paneEdge = Math.abs(pane) - 34;
+      overPixel(buffer, index, ink, shapeAlpha(paneEdge, feather) * shapeAlpha(glass, feather));
+      const trail = distTaper(px, py, 600, 690, 30, 620, 860, 62);
+      const bead = distCircle(px, py, 622, 862, 98);
+      overPixel(buffer, index, ink, shapeAlpha(Math.min(trail, bead), feather));
+    }
+  }
+  return buffer;
+}
+
+const trayPngs = {
+  template1x: Buffer.from(pngFromRgba(16, 16, drawTrayGlyph(16))),
+  template2x: Buffer.from(pngFromRgba(32, 32, drawTrayGlyph(32))),
+  color1x: pngBySize.get(16),
+  color2x: pngBySize.get(32),
+};
+
+writeFileSync(join(ROOT, 'electron', 'trayIcon.ts'), `// Generated by scripts/generate-icons.mjs. Do not edit by hand.
+export const TRAY_TEMPLATE_1X = '${trayPngs.template1x.toString('base64')}';
+export const TRAY_TEMPLATE_2X = '${trayPngs.template2x.toString('base64')}';
+export const TRAY_COLOR_1X = '${trayPngs.color1x.toString('base64')}';
+export const TRAY_COLOR_2X = '${trayPngs.color2x.toString('base64')}';
+`);
+
+console.log('Generated build/icon.svg, build/icon.png, build/icon.icns, build/icon.ico, and electron/trayIcon.ts');

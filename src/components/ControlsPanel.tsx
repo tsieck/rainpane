@@ -1,4 +1,5 @@
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { BrandMark } from './BrandMark';
 import { applyIntensity, applyMode, INTENSITY_PRESETS, MODE_PRESETS } from '../state/settingsStore';
 import type {
   DisplayMode,
@@ -38,6 +39,16 @@ const INTENSITY_LABELS: Array<{ id: WeatherIntensity; label: string }> = [
 
 function matchesIntensity(settings: WeatherSettings, preset: WeatherIntensity) {
   const values = INTENSITY_PRESETS[preset];
+  return (
+    Math.abs(settings.rainIntensity - values.rainIntensity) < 0.005 &&
+    Math.abs(settings.fogIntensity - values.fogIntensity) < 0.005 &&
+    Math.abs(settings.dropletDensity - values.dropletDensity) < 0.005 &&
+    Math.abs(settings.animationSpeed - values.animationSpeed) < 0.005
+  );
+}
+
+function matchesSceneBalance(settings: WeatherSettings) {
+  const values = MODE_PRESETS[settings.mode].settings;
   return (
     Math.abs(settings.rainIntensity - values.rainIntensity) < 0.005 &&
     Math.abs(settings.fogIntensity - values.fogIntensity) < 0.005 &&
@@ -166,6 +177,8 @@ export function ControlsPanel({
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const preset = MODE_PRESETS[settings.mode];
   const activeIntensity = INTENSITY_LABELS.find((intensity) => matchesIntensity(settings, intensity.id));
+  const sceneBalanceActive = !activeIntensity && matchesSceneBalance(settings);
+  const intensitySummary = activeIntensity?.label ?? (sceneBalanceActive ? `${preset.label} balance` : 'Custom');
   const update = (patch: Partial<WeatherSettings>) => onChange({ ...settings, ...patch });
 
   const overlayStatus = !overlayEnabled
@@ -182,6 +195,7 @@ export function ControlsPanel({
     unsupported: 'Available in the macOS desktop app',
     error: 'The optical pipeline could not start',
   };
+  const refractionStatus: PhotorealRefractionStatus = photorealRefractionSupported ? photorealRefractionStatus : 'unsupported';
   const refractionPipelineActive = photorealRefractionStatus === 'starting' || photorealRefractionStatus === 'live';
 
   const selectTab = (index: number) => {
@@ -247,14 +261,9 @@ export function ControlsPanel({
     >
       <header className="atmosphere-header">
         <div className="atmosphere-title">
-          <span className="atmosphere-mark" aria-hidden="true">
-            <svg viewBox="0 0 28 28">
-              <path d="M14 3.1c4.1 5.2 6.2 9.1 6.2 11.7A6.2 6.2 0 1 1 7.8 14.8C7.8 12.2 9.9 8.3 14 3.1Z" />
-              <path d="M10.7 17.2c.6 1.3 1.7 2 3.3 2.1" />
-            </svg>
-          </span>
+          <BrandMark className="atmosphere-mark" />
           <div>
-            <p>Rainpane</p>
+            <p>Settings</p>
             <h1>Atmosphere</h1>
           </div>
         </div>
@@ -313,9 +322,23 @@ export function ControlsPanel({
             <div className="intensity-control">
               <div className="control-label-row">
                 <span>Intensity</span>
-                <small>{activeIntensity?.label ?? 'Scene balance'}</small>
+                <small>{intensitySummary}</small>
               </div>
               <div className="segmented-control intensity-segments" role="group" aria-label="Weather intensity">
+                <button
+                  type="button"
+                  aria-pressed={sceneBalanceActive}
+                  className={sceneBalanceActive ? 'is-active' : undefined}
+                  title={`Use ${preset.label}'s own balance`}
+                  onClick={() => update({
+                    rainIntensity: preset.settings.rainIntensity,
+                    fogIntensity: preset.settings.fogIntensity,
+                    dropletDensity: preset.settings.dropletDensity,
+                    animationSpeed: preset.settings.animationSpeed,
+                  })}
+                >
+                  Scene
+                </button>
                 {INTENSITY_LABELS.map((intensity) => {
                   const active = matchesIntensity(settings, intensity.id);
                   return (
@@ -533,12 +556,12 @@ export function ControlsPanel({
                   onChange={(photorealRefractionEnabled) => update({ photorealRefractionEnabled })}
                 />
                 <p
-                  className={`refraction-status is-${photorealRefractionStatus}`}
+                  className={`refraction-status is-${refractionStatus}`}
                   role="status"
                   aria-live="polite"
                 >
                   <span aria-hidden="true" />
-                  {refractionStatusCopy[photorealRefractionStatus]}
+                  {refractionStatusCopy[refractionStatus]}
                 </p>
                 {photorealRefractionStatus === 'permission-needed' ? (
                   <button

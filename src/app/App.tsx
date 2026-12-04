@@ -250,6 +250,7 @@ export function App() {
         '--desktop-b': preset.palette.desktopB,
         '--panel': preset.palette.panel,
         '--accent': preset.palette.accent,
+        '--ui-accent': preset.palette.uiAccent,
         '--scene-fog': preset.palette.fog,
         '--scene-rain': preset.palette.rain,
         '--scene-shadow': preset.palette.shadow,
