@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { BrandMark } from './BrandMark';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { MODE_PRESETS } from '../state/settingsStore';
 import { RainCanvas } from '../weather/RainCanvas';
@@ -15,10 +16,10 @@ const INITIAL_WINDOWS: FakeWindowModel[] = [
     kind: 'browser',
     title: 'Research',
     role: 'Browser · Field notes',
-    x: 48,
-    y: 32,
-    width: 600,
-    height: 370,
+    x: 24,
+    y: 40,
+    width: 590,
+    height: 380,
     z: 3,
   },
   {
@@ -26,10 +27,10 @@ const INITIAL_WINDOWS: FakeWindowModel[] = [
     kind: 'music',
     title: 'Music',
     role: 'Now playing',
-    x: 692,
-    y: 38,
-    width: 300,
-    height: 270,
+    x: 648,
+    y: 12,
+    width: 324,
+    height: 266,
     z: 2,
   },
   {
@@ -37,10 +38,10 @@ const INITIAL_WINDOWS: FakeWindowModel[] = [
     kind: 'notes',
     title: 'Notes',
     role: 'A thought worth keeping',
-    x: 474,
-    y: 294,
-    width: 420,
-    height: 190,
+    x: 636,
+    y: 298,
+    width: 350,
+    height: 192,
     z: 1,
   },
 ];
@@ -279,7 +280,7 @@ export function FakeDesktop({ settings, previewCleared, onPreviewClearedChange }
     >
       <header className="demo-stage-topbar">
         <div className="demo-brand" aria-label="Rainpane live preview">
-          <span className="demo-brand-mark" aria-hidden="true"><i /><i /><i /></span>
+          <BrandMark className="demo-brand-mark" />
           <span>Rainpane</span>
         </div>
         <div className="demo-stage-status" aria-live="polite">
@@ -349,8 +350,16 @@ export function FakeDesktop({ settings, previewCleared, onPreviewClearedChange }
           }}
           onBlur={() => onPreviewClearedChange(false)}
         >
-          <span aria-hidden="true">{previewCleared ? 'Clear' : 'Hold'}</span>
-          <strong>{previewCleared ? 'The glass is clear' : 'Press and hold to clear'}</strong>
+          <span className="hold-to-clear-icon" aria-hidden="true">
+            <svg viewBox="0 0 20 20">
+              <rect x="2.5" y="4" width="15" height="12" rx="3" />
+              <path d="M6 12.5c2.2-3.4 5.4-5 8.5-5.5" />
+            </svg>
+          </span>
+          <span className="hold-to-clear-copy">
+            <strong>{previewCleared ? 'The glass is clear' : 'Hold to wipe the glass'}</strong>
+            <small>{previewCleared ? 'Let go to bring the weather back' : 'See your desktop without weather'}</small>
+          </span>
         </button>
       </div>
     </section>

@@ -1,3 +1,16 @@
+/* Registered so scene changes can ease the interface accent and panel tint. */
+@property --ui-accent {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #b4d3a4;
+}
+
+@property --panel {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #132022;
+}
+
 :root {
   color-scheme: dark;
   font-family: "Avenir Next", "Segoe UI Variable", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
@@ -16,7 +29,7 @@
   --line: rgba(228, 238, 232, 0.12);
   --line-strong: rgba(228, 238, 232, 0.2);
   --ui-accent: #b4d3a4;
-  --ui-accent-strong: #c9e2bb;
+  --ui-accent-strong: color-mix(in srgb, var(--ui-accent), #fbfdf8 32%);
   --display-font: "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Palatino, Georgia, serif;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-soft: cubic-bezier(0.33, 1, 0.68, 1);
@@ -156,6 +169,7 @@ button:active {
 }
 
 .app-shell {
+  --ui-accent-strong: color-mix(in srgb, var(--ui-accent), #fbfdf8 32%);
   --desktop-a: #243638;
   --desktop-b: #697870;
   --panel: #101a1d;
@@ -178,6 +192,11 @@ button:active {
     radial-gradient(circle at 84% 10%, color-mix(in srgb, var(--glass-tint), transparent 66%), transparent 32%),
     var(--ink);
   isolation: isolate;
+  transition: --ui-accent 700ms var(--ease-soft), --panel 700ms var(--ease-soft);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-shell { transition: none; }
 }
 
 /* The preview has its own viewport; no weather is rendered behind the controls. */
@@ -275,6 +294,30 @@ button:active {
 }
 
 .demo-brand,
+.demo-stage-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #b7c6be;
+  font-size: 11px;
+}
+
+.demo-brand {
+  gap: 13px;
+  color: rgba(240, 245, 239, 0.92);
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.34em;
+  text-transform: uppercase;
+}
+
+.demo-brand-mark {
+  display: block;
+  width: 28px;
+  height: 28px;
+  filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.28));
+}
+
 .demo-stage-status {
   display: flex;
   align-items: center;
@@ -799,30 +842,29 @@ button:active {
   left: 32px;
   right: 32px;
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  min-height: 58px;
-  border: 1px solid rgba(223, 233, 218, 0.2);
-  border-radius: 12px;
-  overflow: hidden;
-  background: #1c2d2e;
-}
-
-.focus-shelf-active,
-.hold-to-clear-button {
-  display: grid;
-  align-content: center;
-  min-width: 0;
-  padding: 10px 16px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  min-height: 64px;
+  padding: 8px 8px 8px 18px;
+  border: 1px solid rgba(223, 233, 218, 0.18);
+  border-radius: 14px;
+  background: color-mix(in srgb, #1c2d2e, transparent 8%);
+  box-shadow: 0 14px 34px rgba(0, 6, 8, 0.28);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
 }
 
 .focus-shelf-active {
-  border-right: 1px solid rgba(225, 235, 228, 0.11);
+  display: grid;
+  align-content: center;
+  min-width: 0;
 }
 
-.focus-shelf span,
-.focus-shelf small {
+.focus-shelf-active span,
+.focus-shelf-active small {
   overflow: hidden;
-  color: rgba(216, 226, 219, 0.7);
+  color: rgba(216, 226, 219, 0.76);
   font-size: 10px;
   letter-spacing: 0.1em;
   text-overflow: ellipsis;
@@ -832,7 +874,7 @@ button:active {
 
 .focus-shelf strong {
   overflow: hidden;
-  color: rgba(238, 243, 237, 0.92);
+  color: rgba(238, 243, 237, 0.94);
   font-size: 14px;
   font-weight: 620;
   text-overflow: ellipsis;
@@ -841,26 +883,69 @@ button:active {
 
 .focus-shelf-active strong { margin: 2px 0; }
 
+/* The before/after comparison is the clearest demo of the app, so it reads as
+   a primary action rather than a cell in a status bar. */
 .hold-to-clear-button {
-  position: relative;
-  border: 0;
-  background: transparent;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  min-width: 0;
+  min-height: 48px;
+  padding: 8px 18px 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--ui-accent), transparent 55%);
+  border-radius: 10px;
+  background:
+    linear-gradient(150deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.02)),
+    color-mix(in srgb, var(--ui-accent), transparent 82%);
   color: inherit;
   text-align: left;
-  transition: background-color 220ms ease;
+  cursor: pointer;
+  user-select: none;
+  touch-action: none;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  transition: background-color 220ms ease, border-color 220ms ease, transform 160ms var(--ease-out);
 }
 
-.hold-to-clear-button::before {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(90deg, transparent, rgba(180, 211, 164, 0.08));
-  opacity: 0;
-  content: '';
-  transition: opacity 220ms ease;
+.hold-to-clear-button:hover {
+  border-color: color-mix(in srgb, var(--ui-accent), transparent 30%);
+  background:
+    linear-gradient(150deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.03)),
+    color-mix(in srgb, var(--ui-accent), transparent 74%);
 }
 
-.hold-to-clear-button:hover::before,
-.hold-to-clear-button[aria-pressed='true']::before { opacity: 1; }
+.hold-to-clear-button:active,
+.hold-to-clear-button[aria-pressed='true'] { transform: scale(0.98); }
+
+.hold-to-clear-icon {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ui-accent), transparent 72%);
+  color: var(--ui-accent-strong);
+}
+
+.hold-to-clear-icon svg {
+  width: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-width: 1.5;
+}
+
+.hold-to-clear-copy {
+  display: grid;
+  min-width: 0;
+}
+
+.hold-to-clear-copy small {
+  color: rgba(216, 226, 219, 0.76);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
 .hold-to-clear-button[aria-pressed='true'] strong { color: var(--ui-accent-strong); }
 
 /* A real document-like light surface gives the weather a legible reference. */
@@ -895,7 +980,7 @@ button:active {
   min-height: 0;
   overflow: hidden;
   border-left: 1px solid rgba(233, 237, 224, 0.13);
-  background: #142123;
+  background: color-mix(in srgb, var(--panel) 60%, #142123);
   isolation: isolate;
 }
 
@@ -938,25 +1023,11 @@ button:active {
 }
 
 .atmosphere-mark {
-  display: grid;
+  display: block;
   width: 36px;
   height: 36px;
   flex: 0 0 auto;
-  place-items: center;
-  border: 1px solid rgba(232, 241, 235, 0.18);
-  border-radius: 13px;
-  background: linear-gradient(145deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.025));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
-  color: var(--ui-accent);
-}
-
-.atmosphere-mark svg {
-  width: 22px;
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 1.35;
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.3));
 }
 
 .atmosphere-title p {
@@ -1244,7 +1315,7 @@ button:active {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045);
 }
 
-.intensity-segments { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.intensity-segments { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .display-segments { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
 .segmented-control button {
@@ -1750,7 +1821,7 @@ html[data-differentiate-without-color='true'] .atmosphere-status > span {
   .control-tabs { margin-inline: 14px; }
   .control-tab-panel { padding-inline: 18px; }
   .texture-switches { grid-template-columns: 1fr; }
-  .focus-shelf { grid-template-columns: 1fr; bottom: 14px; left: 20px; right: 20px; }
+  .focus-shelf { grid-template-columns: 1fr; bottom: 14px; left: 20px; right: 20px; padding: 8px; }
   .focus-shelf-active { display: none; }
 }
 

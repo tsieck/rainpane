@@ -65,6 +65,8 @@ export interface ModePreset {
     shadow: string;
     panel: string;
     accent: string;
+    /** Accent for the Settings / Demo interface, tuned for text on the dark panel. */
+    uiAccent: string;
     rain: string;
     fog: string;
     lightning: string;
