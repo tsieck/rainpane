@@ -265,7 +265,9 @@ export function getDropletBudget(width: number, height: number, settings: Weathe
   const areaScale = clamp(Math.sqrt(area / 400_000), 0.65, 1.55);
   const densityCurve = Math.pow(density, 0.82);
   const rawTarget = cap * (0.08 + densityCurve * 0.92) * areaScale * modeScale;
-  const target = Math.min(cap, Math.max(1, Math.round(rawTarget)));
+  // Keep room for a landing and its satellites at maximum density.
+  const refillLimit = settings.rainEnabled && !settings.reducedMotion ? cap - 3 : cap;
+  const target = Math.min(refillLimit, Math.max(1, Math.round(rawTarget)));
   const runnerQuota = settings.reducedMotion || target === 0
     ? 0
     : Math.min(
@@ -618,6 +620,7 @@ export function updateDroplets(
   }
 
   const elapsed = clamp(Number.isFinite(dt) ? dt : 0, 0, MAX_UPDATE_SECONDS);
+  const budget = getDropletBudget(width, height, settings);
   const memory = getWetPathMemory(droplets);
   memory.resize(width, height);
   memory.decay(elapsed);
@@ -663,7 +666,9 @@ export function updateDroplets(
       droplet.y >= protectedMask.y &&
       droplet.y <= protectedMask.y + protectedMask.height,
     );
-    if (hiddenBehindFocus) {
+    if ((outside || droplet.age >= droplet.lifetime) && droplets.length > budget.target) {
+      droplets.splice(index, 1);
+    } else if (hiddenBehindFocus) {
       replaceExpiredDroplet(droplets, index, width, height, protectedMask, settings, rng, 'pane');
     } else if (outside || droplet.age >= droplet.lifetime || !isFiniteDroplet(droplet)) {
       replaceExpiredDroplet(droplets, index, width, height, protectedMask, settings, rng);
@@ -671,6 +676,9 @@ export function updateDroplets(
   }
 
   for (const bead of shed) {
+    if (droplets.length >= budget.cap) {
+      break;
+    }
     if (
       bead.x > 0 && bead.y > 0 && bead.x < width && bead.y < height &&
       !(protectedMask && ellipseIntersectsRect(bead.x, bead.y, bead.radiusX, bead.radiusY, protectedMask, MASK_GAP))
@@ -706,12 +714,17 @@ export function landRainImpacts(
     return 0;
   }
 
+  if (!settings.rainEnabled) {
+    state.carry = 0;
+    retireExcessDroplets(droplets, budget.target);
+    return 0;
+  }
+
   const areaScale = (width * height) / 1_000_000;
-  const rain = settings.rainEnabled ? settings.rainIntensity : settings.rainIntensity * 0.25;
-  const rate = (0.6 + rain * 11) * areaScale * Math.max(0.2, settings.animationSpeed);
+  const rate = (0.6 + settings.rainIntensity * 11) * areaScale * Math.max(0.2, settings.animationSpeed);
   state.carry = Math.min(4, state.carry + rate * Math.min(dt, MAX_UPDATE_SECONDS));
   let landed = 0;
-  while (state.carry >= 1) {
+  while (state.carry >= 1 && droplets.length < budget.cap) {
     state.carry -= 1;
     const kind: DropletKind = unitRandom(rng) < 0.68 ? 'micro' : 'bead';
     const impact = createDroplet(width, height, protectedMask, settings, rng, kind);
@@ -730,7 +743,7 @@ export function landRainImpacts(
     // A minority of impacts splatter a couple of satellite specks.
     if (unitRandom(rng) < 0.3) {
       const count = 1 + Math.floor(unitRandom(rng) * 2);
-      for (let index = 0; index < count; index += 1) {
+      for (let index = 0; index < count && droplets.length < budget.cap; index += 1) {
         const angle = unitRandom(rng) * TAU;
         const distance = impact.radiusX * randomBetween(1.8, 3.6, rng);
         const x = impact.x + Math.cos(angle) * distance;
@@ -744,6 +757,9 @@ export function landRainImpacts(
     }
   }
 
+  if (droplets.length >= budget.cap) {
+    state.carry %= 1;
+  }
   retireExcessDroplets(droplets, budget.target);
   return landed;
 }
