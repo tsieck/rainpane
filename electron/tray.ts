@@ -1,5 +1,6 @@
 import { Menu, Tray, nativeImage } from 'electron';
 import type { WeatherMode } from './settings.js';
+import { TRAY_COLOR_1X, TRAY_COLOR_2X, TRAY_TEMPLATE_1X, TRAY_TEMPLATE_2X } from './trayIcon.js';
 
 interface TrayActions {
   showOverlay: boolean;
@@ -38,16 +39,11 @@ const SCENES: Array<{ id: WeatherMode; label: string }> = [
   { id: 'winterglass', label: 'Winterglass' },
 ];
 
-const ICON_SVG = `
-<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
-  <rect width="32" height="32" rx="7" fill="#122024"/>
-  <path d="M10 7c2.5-2.7 7.5-2.7 10 0 2.6 2.8 2.1 7.3-1.1 9.5L16 18.5l-2.9-2C9.9 14.3 9.4 9.8 12 7Z" fill="#9fc6c1" opacity=".95"/>
-  <path d="M11 20l-2 5M17 20l-2 6M23 20l-2 5" stroke="#d7eeee" stroke-width="2" stroke-linecap="round"/>
-</svg>`;
-
 function createIcon() {
-  const image = nativeImage.createFromDataURL(`data:image/svg+xml;charset=UTF-8,${encodeURIComponent(ICON_SVG)}`);
-  image.setTemplateImage(process.platform === 'darwin');
+  const isMac = process.platform === 'darwin';
+  const image = nativeImage.createFromBuffer(Buffer.from(isMac ? TRAY_TEMPLATE_1X : TRAY_COLOR_1X, 'base64'));
+  image.addRepresentation({ scaleFactor: 2, buffer: Buffer.from(isMac ? TRAY_TEMPLATE_2X : TRAY_COLOR_2X, 'base64') });
+  image.setTemplateImage(isMac);
   return image;
 }
 
