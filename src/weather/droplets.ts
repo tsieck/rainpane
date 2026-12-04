@@ -557,7 +557,7 @@ function advanceDropletStep(
     const leftEase = pathEase(memory, droplet.x - look, frontY + look);
     const rightEase = pathEase(memory, droplet.x + look, frontY + look);
     const terminalSpeed =
-      (16 + radius * 9 + settings.rainIntensity * 50) * (0.45 + ease * 1.2) * settings.animationSpeed;
+      (16 + radius * 9 + settings.rainIntensity * 50) * (0.45 + ease * 1.2) * settings.animationSpeed * 0.8;
     const windRadians = (settings.windAngle * Math.PI) / 180;
     const steer = clamp((rightEase - leftEase) * 3.2, -1, 1) * (10 + radius * 1.8);
     const smallWander = Math.sin(droplet.seed * 4.11 + droplet.age * 0.9) * (1 + radius * 0.16);
