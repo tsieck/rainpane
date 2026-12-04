@@ -330,7 +330,12 @@ export function ControlsPanel({
                   aria-pressed={sceneBalanceActive}
                   className={sceneBalanceActive ? 'is-active' : undefined}
                   title={`Use ${preset.label}'s own balance`}
-                  onClick={() => onChange(applyMode(settings, settings.mode))}
+                  onClick={() => update({
+                    rainIntensity: preset.settings.rainIntensity,
+                    fogIntensity: preset.settings.fogIntensity,
+                    dropletDensity: preset.settings.dropletDensity,
+                    animationSpeed: preset.settings.animationSpeed,
+                  })}
                 >
                   Scene
                 </button>
