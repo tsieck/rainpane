@@ -1,4 +1,14 @@
-import { carveRunnerNecks, drawDroplets, mergeNearbyDroplets, syncDroplets, updateDroplets } from './droplets';
+import {
+  carveRunnerNecks,
+  drawDroplets,
+  getDropletLifeAlpha,
+  landRainImpacts,
+  mergeNearbyDroplets,
+  syncDroplets,
+  updateDroplets,
+  type RainImpactState,
+} from './droplets';
+import { getWetPathMemory } from './wetPaths';
 import { carveEdgeRunoff, drawEdgeRunoff, syncEdgeRunoff, updateEdgeRunoff } from './edgeRunoff';
 import { withInactiveClip } from './masks';
 import type {
@@ -23,6 +33,7 @@ export class WetGlassEngine {
   private trails = new WetGlassTrailField();
   private condensation = new WetGlassCondensationField();
   private mergeElapsed = 0;
+  private impacts: RainImpactState = { carry: 0 };
   private wetEnabled = true;
   private filmCanvasHasContent = false;
   private detailCanvasHasContent = false;
@@ -38,6 +49,8 @@ export class WetGlassEngine {
     if (!enabled) {
       if (this.wetEnabled) {
         this.droplets.length = 0;
+        getWetPathMemory(this.droplets).reset();
+        this.impacts.carry = 0;
         this.edgeDrops.length = 0;
         this.trails.reset();
         this.condensation.reset();
@@ -50,6 +63,7 @@ export class WetGlassEngine {
     this.wetEnabled = true;
     syncDroplets(this.droplets, width, height, settings, protectedMask);
     updateDroplets(this.droplets, width, height, dt, settings, protectedMask);
+    landRainImpacts(this.droplets, this.impacts, width, height, dt, settings, protectedMask);
 
     this.mergeElapsed += dt;
     const mergeInterval = settings.renderBudget === 'conservative' ? 0.16 : settings.lowPowerMode ? 0.12 : 0.08;
@@ -158,7 +172,7 @@ export class WetGlassEngine {
               y: droplet.y,
               radiusX: droplet.radiusX,
               radiusY: droplet.radiusY,
-              opacity: droplet.opacity,
+              opacity: droplet.opacity * getDropletLifeAlpha(droplet),
               refraction: droplet.refraction,
               seed: droplet.seed,
             }))

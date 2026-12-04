@@ -187,7 +187,10 @@ export function drawRain(
       ctx.stroke();
     }
 
-    if (streak.layer === 'near' && !settings.lowPowerMode && alpha > 0.1) {
+    // Seen through a wet window, falling rain is outside and out of focus, so
+    // the crisp specular core is reserved for scenes without a wet pane.
+    const outsideThePane = settings.dropletsEnabled && settings.mode !== 'storm-lock-in';
+    if (streak.layer === 'near' && !settings.lowPowerMode && !outsideThePane && alpha > 0.1) {
       ctx.globalAlpha = alpha * 0.26;
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)';
       ctx.lineWidth = Math.max(0.45, streak.thickness * 0.36);

@@ -144,6 +144,8 @@ export interface Droplet {
   seed: number;
   refraction: number;
   highlight: number;
+  /** Distance a runner still travels before it leaves its next residual bead. */
+  shedDistance?: number;
 }
 
 export interface PhotorealRefractionDroplet {
