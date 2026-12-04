@@ -6,6 +6,7 @@ import {
   type OpticalDropletShape,
 } from './dropletOptics';
 import type { Droplet, Rect, WeatherSettings } from './types';
+import { getWetPathMemory, pathEase, type WetPathMemory } from './wetPaths';
 
 export type RandomSource = () => number;
 
@@ -35,6 +36,12 @@ const MASK_GAP = 2;
 const HASH_CELL_SIZE = 32;
 const MAX_UPDATE_SECONDS = 0.18;
 const MAX_SUBSTEP_SECONDS = 1 / 30;
+// Runners below this mass have shed too much water to overcome contact-line
+// pinning and stall, which is the classic stop at the end of a trail.
+const RUNNER_STALL_MASS = 24;
+const RESIDUAL_BEAD_MAX_MASS = 5.5;
+const FADE_IN_SECONDS = 0.22;
+const FADE_OUT_SECONDS = 2.4;
 
 let nextDropletId = 1;
 
@@ -258,7 +265,9 @@ export function getDropletBudget(width: number, height: number, settings: Weathe
   const areaScale = clamp(Math.sqrt(area / 400_000), 0.65, 1.55);
   const densityCurve = Math.pow(density, 0.82);
   const rawTarget = cap * (0.08 + densityCurve * 0.92) * areaScale * modeScale;
-  const target = Math.min(cap, Math.max(1, Math.round(rawTarget)));
+  // Keep room for a landing and its satellites at maximum density.
+  const refillLimit = settings.rainEnabled && !settings.reducedMotion ? cap - 3 : cap;
+  const target = Math.min(refillLimit, Math.max(1, Math.round(rawTarget)));
   const runnerQuota = settings.reducedMotion || target === 0
     ? 0
     : Math.min(
@@ -360,6 +369,23 @@ function ensureRunnerQuota(
       break;
     }
 
+    // Prefer a heavy resting bead finally breaking loose over a runner that
+    // appears from nowhere.
+    let heavyIndex = -1;
+    for (let index = 0; index < droplets.length; index += 1) {
+      const candidate = droplets[index];
+      if (candidate.state !== 'running' && candidate.mass >= 34 &&
+        candidate.lifetime - candidate.age > FADE_OUT_SECONDS * 4 &&
+        (heavyIndex < 0 || candidate.mass > droplets[heavyIndex].mass)) {
+        heavyIndex = index;
+      }
+    }
+    if (heavyIndex >= 0) {
+      promoteToRunner(droplets[heavyIndex], rng);
+      runnerCount += 1;
+      continue;
+    }
+
     const runner = createDroplet(width, height, protectedMask, settings, rng, 'pane');
     if (runner) {
       droplets[replacementIndex] = runner;
@@ -397,7 +423,12 @@ export function syncDroplets(
     }
   }
 
-  removeToTarget(droplets, budget.target);
+  // Rain impacts and residual trail beads briefly overfill the budget; the
+  // excess evaporates gradually in landRainImpacts instead of popping out.
+  const hardLimit = settings.reducedMotion
+    ? budget.target
+    : Math.max(budget.target, Math.min(budget.cap, Math.ceil(budget.target * 1.6) + 12));
+  removeToTarget(droplets, hardLimit);
 
   let attempts = 0;
   let consecutiveFailures = 0;
@@ -419,11 +450,76 @@ export function syncDroplets(
   ensureRunnerQuota(droplets, width, height, protectedMask, settings, budget.runnerQuota, rng);
 }
 
+function makeResidualBead(x: number, y: number, mass: number, rng: RandomSource): Droplet {
+  const aspect = randomBetween(0.86, 1.22, rng);
+  const radiusX = Math.max(0.6, Math.sqrt(mass / aspect));
+  const radiusY = mass / radiusX;
+  return {
+    id: nextDropletId++,
+    kind: 'micro',
+    state: 'pinned',
+    x,
+    y,
+    prevX: x,
+    prevY: y,
+    radiusX,
+    radiusY,
+    opacity: randomBetween(0.5, 0.7, rng),
+    age: 0,
+    lifetime: randomBetween(9, 26, rng),
+    velocityX: 0,
+    velocityY: 0,
+    mass,
+    pinning: mass * 2.6 + 6,
+    hold: 0,
+    runAge: 0,
+    mergePulse: 0,
+    seed: randomBetween(0, TAU, rng),
+    refraction: randomBetween(0.5, 0.9, rng),
+    highlight: randomBetween(0.8, 1.3, rng),
+  };
+}
+
+/** Visibility multiplier for fresh arrivals and evaporating drops. */
+export function getDropletLifeAlpha(droplet: Pick<Droplet, 'age' | 'lifetime'>) {
+  const fadeIn = clamp(droplet.age / FADE_IN_SECONDS, 0, 1);
+  const fadeOut = clamp((droplet.lifetime - droplet.age) / FADE_OUT_SECONDS, 0, 1);
+  return fadeIn * fadeOut;
+}
+
+function shedResidualBead(droplet: Droplet, travelled: number, shed: Droplet[], rng: RandomSource) {
+  droplet.shedDistance = (droplet.shedDistance ?? randomBetween(8, 24, rng)) - travelled;
+  if (droplet.shedDistance > 0) {
+    return;
+  }
+  droplet.shedDistance = randomBetween(9, 34, rng);
+  const beadMass = Math.min(RESIDUAL_BEAD_MAX_MASS, droplet.mass * randomBetween(0.018, 0.045, rng));
+  if (beadMass < 0.5) {
+    return;
+  }
+  droplet.mass -= beadMass;
+  reshapeDroplet(droplet, clamp(droplet.radiusY / droplet.radiusX, 1.2, 1.82));
+  // The bead is left behind at the trailing edge, slightly off-axis.
+  shed.push(makeResidualBead(
+    droplet.x + randomBetween(-0.35, 0.35, rng) * droplet.radiusX,
+    droplet.y - droplet.radiusY * randomBetween(0.9, 1.4, rng),
+    beadMass,
+    rng,
+  ));
+  if (droplet.mass < RUNNER_STALL_MASS) {
+    pinDroplet(droplet);
+    droplet.kind = 'bead';
+    droplet.lifetime = Math.min(droplet.lifetime, droplet.age + randomBetween(14, 40, rng));
+  }
+}
+
 function advanceDropletStep(
   droplet: Droplet,
   step: number,
   settings: WeatherSettings,
   rng: RandomSource,
+  memory: WetPathMemory,
+  shed: Droplet[],
 ) {
   if (droplet.state === 'pinned') {
     droplet.velocityX = 0;
@@ -452,23 +548,38 @@ function advanceDropletStep(
       promoteToRunner(droplet, rng);
     }
   } else {
-    const terminalSpeed = (9 + radius * 3.6 + settings.rainIntensity * 27) * settings.animationSpeed;
+    // Stick-slip flow: ease of travel comes from the surface wettability and
+    // from water that recently flowed here, so runners stall on dry patches,
+    // burst down wet channels and wander toward the easier side.
+    const frontY = droplet.y + droplet.radiusY;
+    const look = Math.max(4, droplet.radiusX * 1.4);
+    const ease = pathEase(memory, droplet.x, frontY);
+    const leftEase = pathEase(memory, droplet.x - look, frontY + look);
+    const rightEase = pathEase(memory, droplet.x + look, frontY + look);
+    const terminalSpeed =
+      (16 + radius * 9 + settings.rainIntensity * 50) * (0.45 + ease * 1.2) * settings.animationSpeed * 0.8;
     const windRadians = (settings.windAngle * Math.PI) / 180;
-    const surfaceBias = Math.sin(droplet.seed * 1.73 + droplet.age * 0.27) * (2.2 + radius * 0.36);
-    const smallWander = Math.sin(droplet.seed * 4.11 + droplet.age * 0.58) * (0.8 + radius * 0.14);
-    const targetVelocityX = Math.sin(windRadians) * terminalSpeed * 0.07 + surfaceBias + smallWander;
-    const response = 1 - Math.exp(-step * 4.8);
+    const steer = clamp((rightEase - leftEase) * 3.2, -1, 1) * (10 + radius * 1.8);
+    const smallWander = Math.sin(droplet.seed * 4.11 + droplet.age * 0.9) * (1 + radius * 0.16);
+    const targetVelocityX = Math.sin(windRadians) * terminalSpeed * 0.07 + steer + smallWander;
+    const response = 1 - Math.exp(-step * 6.5);
     droplet.velocityY += (terminalSpeed - droplet.velocityY) * response;
-    droplet.velocityX += (targetVelocityX - droplet.velocityX) * response * 0.76;
+    droplet.velocityX += (targetVelocityX - droplet.velocityX) * response * 0.8;
 
-    const stickChance = step * (0.045 + clamp(droplet.pinning / Math.max(1, droplet.mass), 0, 1.5) * 0.055);
+    const dryness = Math.pow(1 - ease, 2);
+    const pinRatio = clamp(droplet.pinning / Math.max(1, droplet.mass), 0, 1.5);
+    const stickChance = step * (0.04 + dryness * 1.25 + pinRatio * 0.05);
     if (unitRandom(rng) < stickChance) {
       // Most defects cause a quick hesitation, while a minority hold long
       // enough to make the pin/depin cycle perceptible before gravity wins.
-      droplet.hold = unitRandom(rng) < 0.2
-        ? randomBetween(0.42, 0.92, rng)
-        : randomBetween(0.12, 0.38, rng);
+      droplet.hold = unitRandom(rng) < 0.22
+        ? randomBetween(0.45, 1.3, rng)
+        : randomBetween(0.1, 0.36, rng);
     }
+
+    const travelled = Math.hypot(droplet.velocityX, droplet.velocityY) * step;
+    memory.deposit(droplet.x, droplet.y, Math.min(0.5, travelled * 0.03 + 0.02));
+    shedResidualBead(droplet, travelled, shed, rng);
   }
 
   droplet.x += droplet.velocityX * step;
@@ -488,6 +599,7 @@ function replaceExpiredDroplet(
 ) {
   const replacement = createDroplet(width, height, protectedMask, settings, rng, forcedKind);
   if (replacement) {
+    replacement.age = 0;
     droplets[index] = replacement;
   } else {
     droplets.splice(index, 1);
@@ -508,6 +620,11 @@ export function updateDroplets(
   }
 
   const elapsed = clamp(Number.isFinite(dt) ? dt : 0, 0, MAX_UPDATE_SECONDS);
+  const budget = getDropletBudget(width, height, settings);
+  const memory = getWetPathMemory(droplets);
+  memory.resize(width, height);
+  memory.decay(elapsed);
+  const shed: Droplet[] = [];
   for (let index = droplets.length - 1; index >= 0; index -= 1) {
     const droplet = droplets[index];
     if (!isFiniteDroplet(droplet)) {
@@ -528,7 +645,7 @@ export function updateDroplets(
       let pathClear = true;
       while (remaining > 1e-6 && pathClear) {
         const step = Math.min(MAX_SUBSTEP_SECONDS, remaining);
-        pathClear = advanceDropletStep(droplet, step, settings, rng);
+        pathClear = advanceDropletStep(droplet, step, settings, rng, memory, shed);
         remaining -= step;
       }
       if (!pathClear) {
@@ -549,11 +666,131 @@ export function updateDroplets(
       droplet.y >= protectedMask.y &&
       droplet.y <= protectedMask.y + protectedMask.height,
     );
-    if (hiddenBehindFocus) {
+    if ((outside || droplet.age >= droplet.lifetime) && droplets.length > budget.target) {
+      droplets.splice(index, 1);
+    } else if (hiddenBehindFocus) {
       replaceExpiredDroplet(droplets, index, width, height, protectedMask, settings, rng, 'pane');
     } else if (outside || droplet.age >= droplet.lifetime || !isFiniteDroplet(droplet)) {
       replaceExpiredDroplet(droplets, index, width, height, protectedMask, settings, rng);
     }
+  }
+
+  for (const bead of shed) {
+    if (droplets.length >= budget.cap) {
+      break;
+    }
+    if (
+      bead.x > 0 && bead.y > 0 && bead.x < width && bead.y < height &&
+      !(protectedMask && ellipseIntersectsRect(bead.x, bead.y, bead.radiusX, bead.radiusY, protectedMask, MASK_GAP))
+    ) {
+      droplets.push(bead);
+    }
+  }
+}
+
+export interface RainImpactState {
+  carry: number;
+}
+
+/**
+ * Lands fresh raindrops on the pane at a rate set by the rain intensity.
+ * Arrivals merge with whatever they hit, so beads grow until they overcome
+ * pinning and run. To keep the population on budget, the oldest resting drops
+ * evaporate (fade out) rather than vanishing.
+ */
+export function landRainImpacts(
+  droplets: Droplet[],
+  state: RainImpactState,
+  width: number,
+  height: number,
+  dt: number,
+  settings: WeatherSettings,
+  protectedMask: Rect | null,
+  rng: RandomSource = Math.random,
+) {
+  const budget = getDropletBudget(width, height, settings);
+  if (settings.reducedMotion || budget.target === 0 || !Number.isFinite(dt) || dt <= 0) {
+    state.carry = 0;
+    return 0;
+  }
+
+  if (!settings.rainEnabled) {
+    state.carry = 0;
+    retireExcessDroplets(droplets, budget.target);
+    return 0;
+  }
+
+  const areaScale = (width * height) / 1_000_000;
+  const rate = (0.6 + settings.rainIntensity * 11) * areaScale * Math.max(0.2, settings.animationSpeed);
+  state.carry = Math.min(4, state.carry + rate * Math.min(dt, MAX_UPDATE_SECONDS));
+  let landed = 0;
+  while (state.carry >= 1 && droplets.length < budget.cap) {
+    state.carry -= 1;
+    const kind: DropletKind = unitRandom(rng) < 0.68 ? 'micro' : 'bead';
+    const impact = createDroplet(width, height, protectedMask, settings, rng, kind);
+    if (!impact) {
+      continue;
+    }
+    impact.state = 'pinned';
+    impact.velocityX = 0;
+    impact.velocityY = 0;
+    impact.age = 0;
+    impact.mergePulse = 0.7;
+    impact.pinning = Math.max(impact.pinning, impact.mass * 1.3 + 4);
+    droplets.push(impact);
+    landed += 1;
+
+    // A minority of impacts splatter a couple of satellite specks.
+    if (unitRandom(rng) < 0.3) {
+      const count = 1 + Math.floor(unitRandom(rng) * 2);
+      for (let index = 0; index < count && droplets.length < budget.cap; index += 1) {
+        const angle = unitRandom(rng) * TAU;
+        const distance = impact.radiusX * randomBetween(1.8, 3.6, rng);
+        const x = impact.x + Math.cos(angle) * distance;
+        const y = impact.y + Math.sin(angle) * distance;
+        const bead = makeResidualBead(x, y, randomBetween(0.5, 1.6, rng), rng);
+        if (x > 0 && y > 0 && x < width && y < height &&
+          !(protectedMask && ellipseIntersectsRect(x, y, bead.radiusX, bead.radiusY, protectedMask, MASK_GAP))) {
+          droplets.push(bead);
+        }
+      }
+    }
+  }
+
+  if (droplets.length >= budget.cap) {
+    state.carry %= 1;
+  }
+  retireExcessDroplets(droplets, budget.target);
+  return landed;
+}
+
+function retireExcessDroplets(droplets: Droplet[], target: number) {
+  let fading = 0;
+  for (const droplet of droplets) {
+    if (droplet.lifetime - droplet.age <= FADE_OUT_SECONDS) {
+      fading += 1;
+    }
+  }
+  let excess = droplets.length - fading - target;
+  while (excess > 0) {
+    let oldest = -1;
+    let oldestRatio = -1;
+    for (let index = 0; index < droplets.length; index += 1) {
+      const droplet = droplets[index];
+      if (droplet.state === 'running' || droplet.lifetime - droplet.age <= FADE_OUT_SECONDS) {
+        continue;
+      }
+      const ratio = droplet.age / Math.max(1, droplet.lifetime);
+      if (ratio > oldestRatio) {
+        oldestRatio = ratio;
+        oldest = index;
+      }
+    }
+    if (oldest < 0) {
+      return;
+    }
+    droplets[oldest].lifetime = droplets[oldest].age + FADE_OUT_SECONDS;
+    excess -= 1;
   }
 }
 
@@ -708,7 +945,10 @@ function drawMicroBeads(ctx: CanvasRenderingContext2D, droplets: Droplet[], mode
       continue;
     }
     const variant = getDropletOpticalVariant(droplet.seed, droplet.id);
-    const alpha = clamp(droplet.opacity * modeAlpha * (0.78 + droplet.highlight * 0.12), 0, 1);
+    const alpha = clamp(droplet.opacity * getDropletLifeAlpha(droplet) * modeAlpha * (0.78 + droplet.highlight * 0.12), 0, 1);
+    if (alpha <= 0.004) {
+      continue;
+    }
     drawOpticalDroplet(
       ctx,
       'micro',
@@ -870,7 +1110,11 @@ function drawRunnerNeck(
   ctx.stroke();
 }
 
-function drawRichDroplet(ctx: CanvasRenderingContext2D, droplet: Droplet, modeAlpha: number) {
+function drawRichDroplet(ctx: CanvasRenderingContext2D, droplet: Droplet, baseModeAlpha: number) {
+  const modeAlpha = baseModeAlpha * getDropletLifeAlpha(droplet);
+  if (modeAlpha <= 0.004) {
+    return;
+  }
   const shape: OpticalDropletShape = droplet.state === 'running' ? 'runner' : droplet.kind === 'pane' ? 'pane' : 'bead';
   const opticalVariant = getDropletOpticalVariant(droplet.seed, droplet.id);
   const pulseScale = 1 + droplet.mergePulse * 0.09;

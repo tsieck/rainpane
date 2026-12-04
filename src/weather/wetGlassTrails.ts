@@ -68,7 +68,7 @@ function qualityFor(settings: WeatherSettings): TrailQuality {
     return { scale: 0.31, decayHz: 6, halfLife: 23, shoulderHalfLife: 14, clarity: 0.56, sheen: 0.2 };
   }
 
-  return { scale: 0.34, decayHz: 8, halfLife: 20, shoulderHalfLife: 12, clarity: 0.64, sheen: 0.22 };
+  return { scale: 0.34, decayHz: 8, halfLife: 20, shoulderHalfLife: 12, clarity: 0.76, sheen: 0.22 };
 }
 
 export function getFreshTrailDetailProfile(settings: WeatherSettings): FreshTrailDetailProfile {
